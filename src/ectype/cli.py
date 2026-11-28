@@ -561,6 +561,91 @@ def cmd_text_files(args: argparse.Namespace) -> int:
     return 1 if result["failed"] and not result["done"] else 0
 
 
+BATCH_HELP = """\
+Every PDF in the folders given (with --recursive, also in the folders inside them) is read and its
+result put beside it, as `ectype run` does: "<name> - OCR.pdf" (text, traced, substitute),
+"<name> - pages.pdf" (pages) or "<name>.txt" (plaintext). Nothing else is kept. The PDFs themselves
+are never changed.
+
+Passed over, always: PDFs Ectype made, and PDFs whose result is already beside them (--redo makes
+those again). With --skip-existing, also every PDF that already has text on more than half its
+pages: born-digital articles, and scans someone already read (--text-share sets that half).
+
+Start with --list: it shows what would be done and what passed over, and reads nothing.
+
+Examples:
+  See first what a library folder would give:
+    ectype batch "D:\\Library" --recursive --mode text --lang eng --skip-existing --list
+  Then do it:
+    ectype batch "D:\\Library" --recursive --mode text --lang eng --skip-existing
+  Zotero's articles: only those without text (most articles have it):
+    ectype batch "C:\\Users\\me\\Zotero\\storage" --recursive --skip-existing --lang eng+grc
+  Text files instead of PDFs:
+    ectype batch "D:\\Library\\Hebrew" --mode plaintext --lang eng+heb --skip-existing
+  Only straighten and split the pages, no OCR:
+    ectype batch "D:\\New scans" --mode pages --no-orient
+
+Modes: text (the scan with searchable text, the default), plaintext (a .txt), pages (no OCR),
+traced, substitute. Press Ctrl+C to stop: the book in hand leaves nothing, the done ones stay.
+"""
+
+
+def cmd_batch(args: argparse.Namespace) -> int:
+    """Many PDFs: each read in a temporary folder, its result beside it (batch.py)."""
+    from . import batch, stopping
+
+    share = args.text_share / 100
+    if not 0 <= share < 1:
+        print("--text-share is a percentage of the pages, from 0 to 99.")
+        return 2
+    if args.mode != "pages" and not args.list:
+        from .textfiles import check_languages
+
+        try:
+            check_languages(args.lang)
+        except ValueError as exc:
+            print(exc)
+            return 2
+        _language_note(args.lang)
+    progress = _ConsoleProgress()
+    print("Looking at the PDFs" + (" and their text" if args.skip_existing else "") + "…", flush=True)
+    items = batch.plan([Path(i) for i in args.inputs], args.mode, args.recursive, args.skip_existing, share,
+                       args.redo, progress)
+    progress.end_line()
+    todo = [i for i in items if i.action == "do"]
+    if not items:
+        print("No PDFs found." + ("" if args.recursive else " (Add --recursive to look in the folders inside too.)"))
+        return 1
+    if args.list:
+        for item in items:
+            print(("DO    " if item.action == "do" else "SKIP  ") + str(item.scan)
+                  + (f"   ({item.why})" if item.why else ""))
+        print(f"{len(todo)} to do, {len(items) - len(todo)} passed over. Leave out --list to do them.")
+        return 0
+    print(f"{len(todo)} to do, {len(items) - len(todo)} passed over (--list shows which and why).", flush=True)
+    result = batch.Result()
+
+    def say(stage: str, msg: str) -> None:
+        if stage == "book":  # each book's own lines, as they are
+            progress.end_line()
+            print(msg, flush=True)
+        else:
+            progress(stage, msg)
+
+    try:
+        batch.run_batch(items, args.mode, args.lang, say, result=result, page_image=args.page_image,
+                        split=not args.keep_spreads, deskew=not args.no_deskew, orient=not args.no_orient,
+                        font=args.font or "")
+    except (KeyboardInterrupt, stopping.Stopped):
+        progress.end_line()
+        print("Stopped. The book in hand left nothing; those done are beside their PDFs.")
+        print(batch.summary_text(result, args.lang, args.mode))
+        return 130
+    progress.end_line()
+    print(batch.summary_text(result, args.lang, args.mode))
+    return 1 if result.failed and not result.done else 0
+
+
 def cmd_train(args: argparse.Namespace) -> int:
     """Train the OCR languages' models from their pools, with this project's corrections added
     (or, with --lang and no workspace, just those languages)."""
@@ -986,6 +1071,8 @@ Examples:
   Languages: what is installed, what can be added, and adding some:
     ectype languages      ectype languages --all      ectype languages --add spa lat
 
+  Every PDF in a library folder and the folders inside it, passing over those that have text:
+    ectype batch "D:\\Library" --recursive --mode text --lang eng --skip-existing --list   (shows; then without --list)
   Only fix the pages, no OCR: straighten them, split spreads, turn them upright (any of the three):
     ectype pages "D:\\Library\\Treatise.pdf" --deskew      ectype pages "D:\\Library" --split --orient
 
@@ -1002,6 +1089,12 @@ Language codes join with +: eng (English), spa (Spanish), lat (Latin), grc (anci
 heb (Hebrew), syr (Syriac), deu (German), fra (French), ita (Italian). Without --lang a scan is
 read as English.
 """
+
+
+def batch_modes() -> tuple[str, ...]:
+    from .batch import MODES
+
+    return MODES
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1170,6 +1263,29 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--kraken", action="append", metavar="LANG=MODEL",
                    help="read a language with a Kraken model, e.g. --kraken heb=7051645 (repeatable; see: ectype kraken list)")
     p.set_defaults(func=cmd_text_files)
+
+    p = sub.add_parser("batch", help="read every PDF in folders (a library, Zotero's storage), its result beside each",
+                       formatter_class=argparse.RawDescriptionHelpFormatter, epilog=BATCH_HELP)
+    p.add_argument("inputs", nargs="+", metavar="FOLDER", help="folders of PDFs, or PDFs")
+    p.add_argument("--recursive", action="store_true", help="also the PDFs in the folders inside the folders")
+    p.add_argument("--mode", choices=batch_modes(), default="text",
+                   help="text (default): the scan with searchable text; plaintext: a .txt; pages: no OCR; traced; substitute")
+    p.add_argument("--lang", default="eng", help="OCR languages, e.g. eng or eng+grc+heb (see: ectype languages)")
+    p.add_argument("--skip-existing", action="store_true",
+                   help="pass over PDFs that already have text on more than half their pages")
+    p.add_argument("--text-share", type=float, default=50, metavar="PERCENT",
+                   help="with --skip-existing: the share of pages with text over which a PDF is passed over (default 50)")
+    p.add_argument("--list", action="store_true", help="only show what would be done and what passed over; read nothing")
+    p.add_argument("--redo", action="store_true", help="make the result again where Ectype's is already beside a PDF")
+    p.add_argument("--page-image", choices=["original", "gray", "lossless", "bw"], default="original",
+                   help="the scan's own pictures, unchanged (default: the smallest), or the page coded again")
+    p.add_argument("--keep-spreads", action="store_true", help="don't split two-page spreads")
+    p.add_argument("--no-deskew", action="store_true", help="don't straighten slanted pages")
+    p.add_argument("--no-orient", action="store_true", help="don't turn pages upright")
+    p.add_argument("--font", help="substitute mode: font file or family name")
+    p.add_argument("--kraken", action="append", metavar="LANG=MODEL",
+                   help="read a language with a Kraken model, e.g. --kraken heb=7051645 (repeatable; see: ectype kraken list)")
+    p.set_defaults(func=cmd_batch)
 
     p = sub.add_parser("pages", help="split, straighten or turn a scan's pages upright, with no OCR: \"<name> - pages.pdf\" beside it",
                        formatter_class=argparse.RawDescriptionHelpFormatter, epilog=PAGES_HELP)

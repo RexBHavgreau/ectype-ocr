@@ -828,6 +828,24 @@ text layer should realistically only increase the file size by the amount of dat
   substitute run of a book already kept uses its project. Not moved or renamed when kept (Windows
   refuses to rename a folder with files open): the folder is in `projects/` from the start.
 
+**0.13.0** (on the branch; a new command, after v0.12.0 was merged; Beaux, 2026-11-28: a library
+folder of scans with no text, and Zotero's storage of journal articles):
+- *`ectype batch FOLDER... [--recursive] [--mode text|plaintext|pages|traced|substitute] [--lang]
+  [--skip-existing] [--text-share 50] [--list] [--redo]`* (`batch.py`; help with examples, `BATCH_HELP`).
+  PDFs only (`find_pdfs`: Zotero folders hold snapshots' pictures). Each PDF is read in a temporary
+  `work/` folder through `Project.run` and deleted (`process`), its result beside it as `run` puts it.
+  Always passed over (`plan`, with the reason): Ectype's own results (`made_by_ectype`), a PDF whose
+  Ectype result is already beside it (`result_for`; `--redo` makes it again), one that can't be
+  opened (damaged, password, not a PDF), for plaintext a .txt Ectype didn't write. `--skip-existing`:
+  also a PDF with text on **more than** `TEXT_SHARE` (half) of its pages (`text_pages`: pdfium's
+  selectable characters, visible or hidden, at least `MIN_CHARS` 10 a page; stops looking once the
+  answer is certain, so 13 corpus PDFs are judged in under 2 s). `--list` reads nothing. One failure
+  doesn't stop the rest; a book with a script the languages don't read is listed "NEEDS" (traced and
+  substitute stop after reading it, as in the app); Ctrl+C keeps what was done and says so. On the
+  corpus: all the "Pages from" extracts except the Treatise and Irénée have text layers; Irénée in
+  text mode 1.6 -> 1.7 MB, nothing left in the data folder. The Irénée extract (Greek, Latin, French)
+  read as English is said to need Hindi: the old false-script fault (T-018), not batch's.
+
 **0.5.1 work** (in the v0.5.0 release; gaps filled, no new whole features):
 - *Faster "Update after corrections"* (69 s -> ~21 s on Young, same output): glyph grouping
   keeps its work in `cluster/cache/` (`cluster.Cache`): each page's instances while its image,

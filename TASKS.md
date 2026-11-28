@@ -202,6 +202,9 @@ printed books; no platform other than Windows.
 Newest first. The manager moves a task here when its pull request is merged, as one line,
 and deletes the task's full text above. Older history: `CLAUDE.md`, "What each version brought".
 
+- 2026-11-28 · (Claude, for 0.13.0) · `ectype batch`: every PDF in folders (a library, Zotero's
+  storage), its result beside each; `--skip-existing` passes over PDFs with text on more than half
+  their pages; `--list` shows what would be done first. Waiting for Beaux to try it on Windows.
 - 2026-11-28 · (Claude, for 0.12.0) · A text layer keeps the scan's own pictures (the PDF grows by the
   text only); Pages only (split, straighten, turn upright, each on its own; `ectype pages`); a book is
   kept as a project only once it is corrected, trained or saved. Waiting for Beaux to try it on Windows.
