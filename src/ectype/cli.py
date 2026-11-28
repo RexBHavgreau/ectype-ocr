@@ -561,6 +561,103 @@ def cmd_text_files(args: argparse.Namespace) -> int:
     return 1 if result["failed"] and not result["done"] else 0
 
 
+BATCH_HELP = """\
+Every PDF in the folders given (with --recursive, also in the folders inside them) is read and its
+result put beside it, as `ectype run` does: "<name> - OCR.pdf" (text, traced, substitute),
+"<name> - pages.pdf" (pages) or "<name>.txt" (plaintext). Nothing else is kept. The PDFs themselves
+are never changed.
+
+Passed over, always: PDFs Ectype made, and PDFs whose result is already beside them (--redo makes
+those again). With --skip-existing, also every PDF that already has text on more than half its
+pages: born-digital articles, and scans someone already read (--text-share sets that half).
+
+Start with --list: it shows what would be done and what passed over, and reads nothing.
+
+--replace puts each new PDF in the old one's place, under the same name (Zotero keeps its link to
+it). The old PDF goes to the Recycle Bin, and only once the new one is checked (it opens and has
+every page). If Windows can't recycle a file (a network drive has no Recycle Bin), it asks before
+deleting it for good; answer No and both are kept. Without --replace the old PDF is never touched.
+
+Examples:
+  See first what a library folder would give:
+    ectype batch "D:\\Library" --recursive --mode text --lang eng --skip-existing --list
+  Then do it:
+    ectype batch "D:\\Library" --recursive --mode text --lang eng --skip-existing
+  Zotero's articles: only those without text (most articles have it):
+    ectype batch "C:\\Users\\me\\Zotero\\storage" --recursive --skip-existing --lang eng+grc
+  The same, each new PDF taking the old one's place (the old ones go to the Recycle Bin):
+    ectype batch "D:\\Library" --recursive --mode text --lang eng --skip-existing --replace
+  Text files instead of PDFs:
+    ectype batch "D:\\Library\\Hebrew" --mode plaintext --lang eng+heb --skip-existing
+  Only straighten and split the pages, no OCR:
+    ectype batch "D:\\New scans" --mode pages --no-orient
+
+Modes: text (the scan with searchable text, the default), plaintext (a .txt), pages (no OCR),
+traced, substitute. Press Ctrl+C to stop: the book in hand leaves nothing, the done ones stay.
+"""
+
+
+def cmd_batch(args: argparse.Namespace) -> int:
+    """Many PDFs: each read in a temporary folder, its result beside it (batch.py)."""
+    from . import batch, stopping
+
+    share = args.text_share / 100
+    if args.replace and args.mode == "plaintext":
+        print("--replace puts the new PDF in the old one's place; plaintext makes no PDF.")
+        return 2
+    if not 0 <= share < 1:
+        print("--text-share is a percentage of the pages, from 0 to 99.")
+        return 2
+    if args.mode != "pages" and not args.list:
+        from .textfiles import check_languages
+
+        try:
+            check_languages(args.lang)
+        except ValueError as exc:
+            print(exc)
+            return 2
+        _language_note(args.lang)
+    progress = _ConsoleProgress()
+    print("Looking at the PDFs" + (" and their text" if args.skip_existing else "") + "…", flush=True)
+    items = batch.plan([Path(i) for i in args.inputs], args.mode, args.recursive, args.skip_existing, share,
+                       args.redo, progress)
+    progress.end_line()
+    todo = [i for i in items if i.action == "do"]
+    if not items:
+        print("No PDFs found." + ("" if args.recursive else " (Add --recursive to look in the folders inside too.)"))
+        return 1
+    if args.list:
+        for item in items:
+            print(("DO    " if item.action == "do" else "SKIP  ") + str(item.scan)
+                  + (f"   ({item.why})" if item.why else ""))
+        print(f"{len(todo)} to do, {len(items) - len(todo)} passed over. Leave out --list to do them.")
+        return 0
+    print(f"{len(todo)} to do, {len(items) - len(todo)} passed over (--list shows which and why)."
+          + (" Each PDF done takes its old one's place; the old ones go to the Recycle Bin." if args.replace else ""),
+          flush=True)
+    result = batch.Result()
+
+    def say(stage: str, msg: str) -> None:
+        if stage == "book":  # each book's own lines, as they are
+            progress.end_line()
+            print(msg, flush=True)
+        else:
+            progress(stage, msg)
+
+    try:
+        batch.run_batch(items, args.mode, args.lang, say, result=result, page_image=args.page_image,
+                        split=not args.keep_spreads, deskew=not args.no_deskew, orient=not args.no_orient,
+                        font=args.font or "", replace=args.replace)
+    except (KeyboardInterrupt, stopping.Stopped):
+        progress.end_line()
+        print("Stopped. The book in hand left nothing; those done are beside their PDFs.")
+        print(batch.summary_text(result, args.lang, args.mode))
+        return 130
+    progress.end_line()
+    print(batch.summary_text(result, args.lang, args.mode))
+    return 1 if result.failed and not result.done else 0
+
+
 def cmd_train(args: argparse.Namespace) -> int:
     """Train the OCR languages' models from their pools, with this project's corrections added
     (or, with --lang and no workspace, just those languages)."""
@@ -748,6 +845,9 @@ def cmd_run(args: argparse.Namespace) -> int:
 def _run_in(args: argparse.Namespace, scan: Path, ws: Path) -> int:
     from .project import Project, _redrawn, beside_scan
 
+    if args.replace and args.mode == "plaintext":
+        print("--replace puts the new PDF in the scan's place; plaintext makes no PDF.")
+        return 2
     args.name = args.name or scan.stem
     project = Project(ws, scan)  # remembers the scan and the choices, so the app can open it
     project.settings.mode = args.mode
@@ -767,7 +867,7 @@ def _run_in(args: argparse.Namespace, scan: Path, ws: Path) -> int:
         print("== preprocess")
         cmd_preprocess(preprocess_step[2])
         print("== pages")
-        return _pages_beside(ws, scan, args.name, args.page_image)
+        return _pages_beside(ws, scan, args.name, args.page_image, args.replace)
     steps = [
         preprocess_step,
         ("ocr", cmd_ocr, argparse.Namespace(workspace=str(ws), engine="tesseract", lang=args.lang)),
@@ -801,19 +901,33 @@ def _run_in(args: argparse.Namespace, scan: Path, ws: Path) -> int:
                 return 3
     pdf = Project(ws).output_pdf()
     if pdf is not None:
-        print(f"PDF: {beside_scan(pdf, scan)}")
+        placed = beside_scan(pdf, scan)
+        if args.replace:
+            from .project import NotReplaced, replace_scan
+
+            try:
+                print(f"PDF: {replace_scan(placed, scan, len(Project(ws).pages()))} (replaced; the old one is in the "
+                      "Recycle Bin)")
+            except NotReplaced as exc:
+                print(f"Not replaced: {exc}")
+                return 1
+        else:
+            print(f"PDF: {placed}")
     if missing:  # text and plaintext runs finish (cheap), then say what to do
         print(_missing_message(args, scan, *missing, stopped=False))
     return 0
 
 
-def _pages_beside(ws: Path, scan: Path, name: str, page_image: str) -> int:
-    """The pages-only PDF of a prepared folder, copied beside the scan as "<scan> - pages.pdf"."""
-    from .project import beside_scan
+def _pages_beside(ws: Path, scan: Path, name: str, page_image: str, replace: bool = False) -> int:
+    """The pages-only PDF of a prepared folder, copied beside the scan as "<scan> - pages.pdf" (or,
+    with `replace`, in its place)."""
+    from .project import beside_scan, replace_scan
     from .textlayer import pages_workspace
 
     s = pages_workspace(ws, out_name=name, image=page_image)
     dest = beside_scan(Path(ws) / "pages-pdf" / s["pdf"], scan, "pages")
+    if replace:
+        dest = replace_scan(dest, scan, len(s["pages"]))
     size = f"{s['bytes']:,} bytes"
     if s.get("scan_bytes"):
         size += f" (the scan: {s['scan_bytes']:,})"
@@ -867,7 +981,7 @@ def cmd_pages(args: argparse.Namespace) -> int:
             from .preprocess import preprocess
 
             preprocess(scan, ws, keep_spreads=not chosen["split"], deskew=chosen["deskew"], orient=chosen["orient"])
-            _pages_beside(ws, scan, scan.stem, args.page_image)
+            _pages_beside(ws, scan, scan.stem, args.page_image, args.replace)
         except Exception as e:  # noqa: BLE001 - one damaged scan doesn't stop the rest
             failed += 1
             print(f"   failed: {e}")
@@ -986,6 +1100,8 @@ Examples:
   Languages: what is installed, what can be added, and adding some:
     ectype languages      ectype languages --all      ectype languages --add spa lat
 
+  Every PDF in a library folder and the folders inside it, passing over those that have text:
+    ectype batch "D:\\Library" --recursive --mode text --lang eng --skip-existing --list   (shows; then without --list)
   Only fix the pages, no OCR: straighten them, split spreads, turn them upright (any of the three):
     ectype pages "D:\\Library\\Treatise.pdf" --deskew      ectype pages "D:\\Library" --split --orient
 
@@ -1002,6 +1118,12 @@ Language codes join with +: eng (English), spa (Spanish), lat (Latin), grc (anci
 heb (Hebrew), syr (Syriac), deu (German), fra (French), ita (Italian). Without --lang a scan is
 read as English.
 """
+
+
+def batch_modes() -> tuple[str, ...]:
+    from .batch import MODES
+
+    return MODES
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1089,6 +1211,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="go on to the slow steps even if the book has a script the languages don't read")
     p.add_argument("--keep", action="store_true",
                    help="keep the book as a project, for correcting in Review and training (otherwise only the result is kept)")
+    p.add_argument("--replace", action="store_true",
+                   help="put the new PDF in the scan's place, under its name (the old one goes to the Recycle Bin)")
     p.add_argument("--mode", choices=["traced", "substitute", "text", "plaintext", "pages"], default="traced",
                    help="text: just the scan with an invisible OCR text layer (no tracing); "
                         "plaintext: no PDF, the OCR text as a .txt file; pages: no OCR, the pages split, "
@@ -1171,6 +1295,31 @@ def build_parser() -> argparse.ArgumentParser:
                    help="read a language with a Kraken model, e.g. --kraken heb=7051645 (repeatable; see: ectype kraken list)")
     p.set_defaults(func=cmd_text_files)
 
+    p = sub.add_parser("batch", help="read every PDF in folders (a library, Zotero's storage), its result beside each",
+                       formatter_class=argparse.RawDescriptionHelpFormatter, epilog=BATCH_HELP)
+    p.add_argument("inputs", nargs="+", metavar="FOLDER", help="folders of PDFs, or PDFs")
+    p.add_argument("--recursive", action="store_true", help="also the PDFs in the folders inside the folders")
+    p.add_argument("--mode", choices=batch_modes(), default="text",
+                   help="text (default): the scan with searchable text; plaintext: a .txt; pages: no OCR; traced; substitute")
+    p.add_argument("--lang", default="eng", help="OCR languages, e.g. eng or eng+grc+heb (see: ectype languages)")
+    p.add_argument("--skip-existing", action="store_true",
+                   help="pass over PDFs that already have text on more than half their pages")
+    p.add_argument("--text-share", type=float, default=50, metavar="PERCENT",
+                   help="with --skip-existing: the share of pages with text over which a PDF is passed over (default 50)")
+    p.add_argument("--list", action="store_true", help="only show what would be done and what passed over; read nothing")
+    p.add_argument("--redo", action="store_true", help="make the result again where Ectype's is already beside a PDF")
+    p.add_argument("--replace", action="store_true",
+                   help="put each new PDF in the old one's place, under its name (the old one goes to the Recycle Bin)")
+    p.add_argument("--page-image", choices=["original", "gray", "lossless", "bw"], default="original",
+                   help="the scan's own pictures, unchanged (default: the smallest), or the page coded again")
+    p.add_argument("--keep-spreads", action="store_true", help="don't split two-page spreads")
+    p.add_argument("--no-deskew", action="store_true", help="don't straighten slanted pages")
+    p.add_argument("--no-orient", action="store_true", help="don't turn pages upright")
+    p.add_argument("--font", help="substitute mode: font file or family name")
+    p.add_argument("--kraken", action="append", metavar="LANG=MODEL",
+                   help="read a language with a Kraken model, e.g. --kraken heb=7051645 (repeatable; see: ectype kraken list)")
+    p.set_defaults(func=cmd_batch)
+
     p = sub.add_parser("pages", help="split, straighten or turn a scan's pages upright, with no OCR: \"<name> - pages.pdf\" beside it",
                        formatter_class=argparse.RawDescriptionHelpFormatter, epilog=PAGES_HELP)
     p.add_argument("inputs", nargs="+", metavar="SCAN", help="scanned PDFs or page images, or folders of them")
@@ -1178,6 +1327,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--deskew", action="store_true", help="straighten slanted pages")
     p.add_argument("--orient", action="store_true", help="turn pages the right way up")
     p.add_argument("--recursive", action="store_true", help="also the scans in folders inside the folders given")
+    p.add_argument("--replace", action="store_true",
+                   help="put each new PDF in the old one's place, under its name (the old one goes to the Recycle Bin)")
     p.add_argument("--page-image", choices=["original", "gray", "lossless", "bw"], default="original",
                    help="the scan's own pictures, unchanged (default: the smallest), or the page coded again: "
                         "grayscale JPEG, lossless grayscale, black and white")
