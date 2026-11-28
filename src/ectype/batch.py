@@ -162,9 +162,10 @@ def plan(inputs: list[Path], mode: str = "text", recursive: bool = False, skip_e
 
 def process(scan: Path, mode: str, lang: str, page_image: str = "original", split: bool = True,
             deskew: bool = True, orient: bool = True, font: str = "", progress: Progress | None = None,
-            fraction: Callable[[float], None] | None = None) -> tuple[Path | None, tuple | None]:
-    """One PDF, read in a temporary folder (always deleted): (its result beside it, or None; and
-    (languages to add, words found) when the book has a script the languages don't read)."""
+            fraction: Callable[[float], None] | None = None, replace: bool = False) -> tuple[Path | None, tuple | None]:
+    """One PDF, read in a temporary folder (always deleted): (its result beside it, or with `replace`
+    in its place, the old one in the Recycle Bin; or None; and (languages to add, words found) when
+    the book has a script the languages don't read)."""
     from .languages import split as split_codes
     from .project import LanguagesMissing, Project
     from .textfiles import work_root
@@ -184,6 +185,10 @@ def process(scan: Path, mode: str, lang: str, page_image: str = "original", spli
         need = project.missing_languages() if mode != "pages" else None
         if out is not None and Path(out).parent != scan.parent:  # not placed beside the scan
             raise OSError(f"the result couldn't be put beside the PDF; it was {out}")
+        if out is not None and replace:
+            from .project import replace_scan
+
+            out = replace_scan(Path(out), scan, len(project.pages()))
         return (Path(out) if out else None), need
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -223,7 +228,7 @@ def run_batch(items: list[Item], mode: str, lang: str, progress: Progress | None
             result.needs.append((scan, need[0], found_words(need[1])))
         if out is not None:
             result.done.append((scan, out))
-            progress("book", f"   -> {out.name}")
+            progress("book", "   replaced (the old PDF is in the Recycle Bin)" if out == scan else f"   -> {out.name}")
         elif need:
             progress("book", f"   stopped after reading: the book has {found_words(need[1])} "
                              f"(add {'+'.join(need[0])} to --lang)")

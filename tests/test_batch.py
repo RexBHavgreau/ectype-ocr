@@ -124,3 +124,60 @@ def test_someones_own_text_file_is_never_written_over(tmp_path, data):
     scan.with_suffix(".txt").write_text("my notes", encoding="utf-8")
     [item] = batch.plan([tmp_path], mode="plaintext")
     assert item.action == "skip" and "not made by Ectype" in item.why
+
+
+@pytest.fixture
+def trash(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
+    return tmp_path / "xdg" / "Trash" / "files"
+
+
+def test_replace_puts_the_new_pdf_in_the_old_ones_place(tmp_path, data, trash, capsys):
+    """Beaux: "a switch to replace the old PDF with the new PDF that has OCR". The old one goes to
+    the Recycle Bin, so it can be had back."""
+    lib = tmp_path / "Library"
+    scan = _scan(lib / "Book.pdf")
+    before = scan.read_bytes()
+    assert not batch.has_text_layer(scan)
+    assert cli.main(["batch", str(lib), "--lang", "eng", "--replace"]) == 0
+    assert "replaced (the old PDF is in the Recycle Bin)" in capsys.readouterr().out
+    assert sorted(p.name for p in lib.iterdir()) == ["Book.pdf"], "no '- OCR.pdf' beside it"
+    assert batch.has_text_layer(scan)
+    assert (trash / "Book.pdf").read_bytes() == before
+    [item] = batch.plan([lib], skip_existing=True)
+    assert item.action == "skip", "done once: passed over the next time"
+    assert cli.main(["batch", str(lib), "--mode", "plaintext", "--replace"]) == 2
+
+
+def test_the_old_pdf_stays_when_it_cant_go_to_the_recycle_bin(tmp_path, data, monkeypatch):
+    from ectype import recycle
+    from ectype.project import NotReplaced, replace_scan
+
+    scan = _scan(tmp_path / "Book.pdf")
+    result = batch.process(scan, "text", "eng")[0]
+    assert result == tmp_path / "Book - OCR.pdf"
+
+    def refuse(path):
+        raise recycle.NotRecycled("it is open in another program")
+
+    monkeypatch.setattr(recycle, "to_recycle_bin", refuse)
+    with pytest.raises(NotReplaced, match="kept"):
+        replace_scan(result, scan, 1)
+    assert scan.is_file() and result.is_file() and not batch.has_text_layer(scan)
+    monkeypatch.undo()
+    with pytest.raises(NotReplaced, match="doesn't look whole"):
+        replace_scan(result, scan, 3)  # pages missing: never replaced
+    other = _with_text(tmp_path / "Other.pdf", 1, 1)  # not Ectype's
+    with pytest.raises(NotReplaced):
+        replace_scan(other, scan, 1)
+    assert scan.is_file() and not batch.has_text_layer(scan)
+
+
+def test_run_and_pages_replace_too(tmp_path, data, trash):
+    scan = _scan(tmp_path / "Book.pdf")
+    assert cli.main(["run", str(scan), "--mode", "text", "--replace"]) == 0
+    assert sorted(p.name for p in tmp_path.iterdir() if p.suffix == ".pdf") == ["Book.pdf"]
+    assert batch.has_text_layer(scan) and (trash / "Book.pdf").is_file()
+    other = _scan(tmp_path / "Pages" / "Turned.pdf", seed=4)
+    assert cli.main(["pages", str(other), "--deskew", "--replace"]) == 0
+    assert sorted(p.name for p in other.parent.iterdir()) == ["Turned.pdf"]

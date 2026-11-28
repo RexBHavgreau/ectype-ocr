@@ -845,6 +845,15 @@ folder of scans with no text, and Zotero's storage of journal articles):
   corpus: all the "Pages from" extracts except the Treatise and Irénée have text layers; Irénée in
   text mode 1.6 -> 1.7 MB, nothing left in the data folder. The Irénée extract (Greek, Latin, French)
   read as English is said to need Hindi: the old false-script fault (T-018), not batch's.
+- *`--replace`* (Beaux: "a switch to replace the old PDF with the new PDF that has OCR"; on `batch`,
+  `run` and `pages`): `project.replace_scan` puts the result under the scan's name (Zotero keeps its
+  link) only after checking it (opens, `made_by_ectype`, as many pages as the project made), sends the
+  old PDF to the Recycle Bin first (`recycle.to_recycle_bin`: Windows `SHFileOperationW` with
+  FOF_ALLOWUNDO, silent but **FOF_WANTNUKEWARNING**, so Windows asks before a permanent delete, e.g. a
+  network drive with no bin; No = nothing replaced; elsewhere the freedesktop trash, for tests). Any
+  failure keeps both and says which is where (`NotReplaced`). Not in plaintext mode. A replaced PDF is
+  then Ectype's, so the next batch passes it over. Not tried on Windows yet: the Windows CI job runs
+  `test_batch.py` against the runner's real Recycle Bin.
 
 **0.5.1 work** (in the v0.5.0 release; gaps filled, no new whole features):
 - *Faster "Update after corrections"* (69 s -> ~21 s on Young, same output): glyph grouping

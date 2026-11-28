@@ -107,6 +107,45 @@ def beside_scan(pdf: Path, scan: Path, suffix: str = "OCR") -> Path:
     return dest
 
 
+class NotReplaced(OSError):
+    """The scan was not replaced; what is where is in the message."""
+
+
+def replace_scan(result: Path, scan: Path, pages: int | None = None) -> Path:
+    """Put the finished PDF in the scan's place, under the scan's name (Beaux: `--replace`; Zotero
+    keeps its link to the file, since the name is the same). Only when the new PDF is checked: it
+    opens, Ectype made it, and it has `pages` pages (the pages Ectype made of the scan). The old PDF
+    goes to the Recycle Bin, so it can be had back; if it can't go there (open in another program,
+    or Windows asked about deleting it for good and was told No), nothing is replaced and both stay.
+    Returns the scan's path, now holding the new PDF."""
+    import pikepdf
+
+    from .recycle import NotRecycled, to_recycle_bin
+
+    result, scan = Path(result), Path(scan)
+    if scan.suffix.lower() != ".pdf":
+        raise NotReplaced(f"only a PDF is replaced; {scan.name} stays, the result is {result.name}")
+    try:
+        with pikepdf.open(result) as pdf:
+            count = len(pdf.pages)
+    except Exception as exc:  # noqa: BLE001 - unreadable: the scan stays
+        raise NotReplaced(f"the new PDF can't be read ({exc}); {scan.name} is kept") from exc
+    if not made_by_ectype(result) or count == 0 or (pages is not None and count != pages):
+        raise NotReplaced(f"the new PDF doesn't look whole ({count} pages, {pages} expected); "
+                          f"{scan.name} is kept and the new one is {result.name}")
+    try:
+        to_recycle_bin(scan)
+    except NotRecycled as exc:
+        raise NotReplaced(f"{scan.name} couldn't go to the Recycle Bin ({exc}), so it is kept; "
+                          f"the new PDF is {result.name}") from exc
+    try:
+        os.replace(result, scan)
+    except OSError as exc:
+        raise NotReplaced(f"the old {scan.name} is in the Recycle Bin, but the new PDF couldn't take its name "
+                          f"({exc}); it is {result.name}") from exc
+    return scan
+
+
 def projects_dir() -> Path:
     """Where the book projects are kept: in Ectype's data folder (moves with it), so the folders
     of scans hold only results."""

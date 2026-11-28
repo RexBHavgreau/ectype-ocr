@@ -204,7 +204,8 @@ and deletes the task's full text above. Older history: `CLAUDE.md`, "What each v
 
 - 2026-11-28 · (Claude, for 0.13.0) · `ectype batch`: every PDF in folders (a library, Zotero's
   storage), its result beside each; `--skip-existing` passes over PDFs with text on more than half
-  their pages; `--list` shows what would be done first. Waiting for Beaux to try it on Windows.
+  their pages; `--list` shows what would be done first; `--replace` puts each new PDF in the old one's
+  place (the old one to the Recycle Bin). Waiting for Beaux to try it on Windows.
 - 2026-11-28 · (Claude, for 0.12.0) · A text layer keeps the scan's own pictures (the PDF grows by the
   text only); Pages only (split, straighten, turn upright, each on its own; `ectype pages`); a book is
   kept as a project only once it is corrected, trained or saved. Waiting for Beaux to try it on Windows.
