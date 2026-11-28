@@ -852,8 +852,10 @@ folder of scans with no text, and Zotero's storage of journal articles):
   FOF_ALLOWUNDO, silent but **FOF_WANTNUKEWARNING**, so Windows asks before a permanent delete, e.g. a
   network drive with no bin; No = nothing replaced; elsewhere the freedesktop trash, for tests). Any
   failure keeps both and says which is where (`NotReplaced`). Not in plaintext mode. A replaced PDF is
-  then Ectype's, so the next batch passes it over. Not tried on Windows yet: the Windows CI job runs
-  `test_batch.py` against the runner's real Recycle Bin.
+  then Ectype's, so the next batch passes it over. **On Windows** (the CI job, the runner's real Recycle
+  Bin, no prompt): replacing works; the first tests failed only by looking for the old PDF in the
+  freedesktop trash, so on Windows they count the Recycle Bin's items (`SHQueryRecycleBinW`, test_batch's
+  `Trash`). Not yet tried on Beaux's PC.
 
 **0.5.1 work** (in the v0.5.0 release; gaps filled, no new whole features):
 - *Faster "Update after corrections"* (69 s -> ~21 s on Young, same output): glyph grouping

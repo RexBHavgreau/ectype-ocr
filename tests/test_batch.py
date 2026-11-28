@@ -126,10 +126,41 @@ def test_someones_own_text_file_is_never_written_over(tmp_path, data):
     assert item.action == "skip" and "not made by Ectype" in item.why
 
 
+class Trash:
+    """Where a recycled file went: the freedesktop trash set up here, or on Windows the real
+    Recycle Bin, whose items are counted (SHQueryRecycleBinW) before and after."""
+
+    def __init__(self, folder: Path, drive: Path):
+        self.folder, self.drive = folder, drive
+        self.before = self._count()
+
+    def _count(self) -> int:
+        import sys
+
+        if sys.platform != "win32":
+            return len(list(self.folder.glob("*"))) if self.folder.is_dir() else 0
+        import ctypes
+
+        class SHQUERYRBINFO(ctypes.Structure):
+            _fields_ = [("cbSize", ctypes.c_uint32), ("i64Size", ctypes.c_int64), ("i64NumItems", ctypes.c_int64)]
+
+        info = SHQUERYRBINFO(ctypes.sizeof(SHQUERYRBINFO), 0, 0)
+        assert ctypes.windll.shell32.SHQueryRecycleBinW(self.drive.anchor, ctypes.byref(info)) == 0
+        return info.i64NumItems
+
+    def holds(self, name: str, content: bytes | None = None) -> bool:
+        import sys
+
+        if sys.platform != "win32":
+            path = self.folder / name
+            return path.is_file() and (content is None or path.read_bytes() == content)
+        return self._count() > self.before
+
+
 @pytest.fixture
 def trash(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
-    return tmp_path / "xdg" / "Trash" / "files"
+    return Trash(tmp_path / "xdg" / "Trash" / "files", tmp_path)
 
 
 def test_replace_puts_the_new_pdf_in_the_old_ones_place(tmp_path, data, trash, capsys):
@@ -143,7 +174,7 @@ def test_replace_puts_the_new_pdf_in_the_old_ones_place(tmp_path, data, trash, c
     assert "replaced (the old PDF is in the Recycle Bin)" in capsys.readouterr().out
     assert sorted(p.name for p in lib.iterdir()) == ["Book.pdf"], "no '- OCR.pdf' beside it"
     assert batch.has_text_layer(scan)
-    assert (trash / "Book.pdf").read_bytes() == before
+    assert trash.holds("Book.pdf", before), "the old PDF is in the Recycle Bin"
     [item] = batch.plan([lib], skip_existing=True)
     assert item.action == "skip", "done once: passed over the next time"
     assert cli.main(["batch", str(lib), "--mode", "plaintext", "--replace"]) == 2
@@ -177,7 +208,7 @@ def test_run_and_pages_replace_too(tmp_path, data, trash):
     scan = _scan(tmp_path / "Book.pdf")
     assert cli.main(["run", str(scan), "--mode", "text", "--replace"]) == 0
     assert sorted(p.name for p in tmp_path.iterdir() if p.suffix == ".pdf") == ["Book.pdf"]
-    assert batch.has_text_layer(scan) and (trash / "Book.pdf").is_file()
+    assert batch.has_text_layer(scan) and trash.holds("Book.pdf")
     other = _scan(tmp_path / "Pages" / "Turned.pdf", seed=4)
     assert cli.main(["pages", str(other), "--deskew", "--replace"]) == 0
     assert sorted(p.name for p in other.parent.iterdir()) == ["Turned.pdf"]
