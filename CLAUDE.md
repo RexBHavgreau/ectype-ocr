@@ -866,6 +866,14 @@ folder of scans with no text, and Zotero's storage of journal articles):
   **Tesseract**, which failed and stopped the run. Now `check_words` reads a word again only with a
   Tesseract language (`readable`); a script only a Kraken model covers, not asked of it, is left as
   read and not counted (no false "add Arabic"). Test: `test_kraken.py`, `…isnt_given_to_tesseract`.
+- *vtracer 1.0.0* (published 2026-11-30) broke every traced test on CI (`AttributeError: module
+  'vtracer' has no attribute 'convert_raw_image_to_svg'`): pyproject allowed `vtracer>=0.6`, so CI and
+  the release build took 1.0. It has another interface (`Config(...).convert_pixels`) and writes the
+  same curves in another SVG form (absolute points, comma-separated, relative `c`/`m` commands, no
+  `translate`), which `trace._parse_path` doesn't read (it would trace nothing). Pinned `<1`;
+  `trace_bitmap` says so in plain words if 1.0 is installed by hand. The installed v0.13.0 was built on
+  2026-11-29, before 1.0, so it is unaffected. Moving to 1.0 would mean a parser for its form and a
+  check that the fonts come out the same: not done.
 
 **0.5.1 work** (in the v0.5.0 release; gaps filled, no new whole features):
 - *Faster "Update after corrections"* (69 s -> ~21 s on Young, same output): glyph grouping
