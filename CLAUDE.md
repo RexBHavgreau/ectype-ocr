@@ -857,6 +857,16 @@ folder of scans with no text, and Zotero's storage of journal articles):
   freedesktop trash, so on Windows they count the Recycle Bin's items (`SHQueryRecycleBinW`, test_batch's
   `Trash`). Not yet tried on Beaux's PC.
 
+**0.13.1** (a fix):
+- *"Stopped: Tesseract has no reading data for Arabic, Armenian, … Syriac (Kraken): PP-OCRv6 (medium) …
+  (kraken_21788410)"* (Beaux, 0.13.0, the model installed). Since 0.11.0 a model of many scripts is
+  asked only for the ticked languages' scripts (`ocr.kraken_scripts`, the `defer` set), but
+  `scripts.check_words` still counted every script the model reads as covered: a word the detector
+  took for Arabic was read again "with the language that covers Arabic", the model's code, by
+  **Tesseract**, which failed and stopped the run. Now `check_words` reads a word again only with a
+  Tesseract language (`readable`); a script only a Kraken model covers, not asked of it, is left as
+  read and not counted (no false "add Arabic"). Test: `test_kraken.py`, `…isnt_given_to_tesseract`.
+
 **0.5.1 work** (in the v0.5.0 release; gaps filled, no new whole features):
 - *Faster "Update after corrections"* (69 s -> ~21 s on Young, same output): glyph grouping
   keeps its work in `cluster/cache/` (`cluster.Cache`): each page's instances while its image,

@@ -409,3 +409,34 @@ def test_letter_boxes_left_to_right_and_without_the_page(data):
     # Without the page the spans still run point to point (no letter one pixel wide).
     bare = kraken._words({"chars": chars}, [20, 0, 290, 60], Char, Word)
     assert all(c.box[2] - c.box[0] >= 20 for w in bare for c in w.chars)
+
+
+def test_a_word_taken_for_a_script_the_model_isnt_asked_for_isnt_given_to_tesseract(data, tmp_path):
+    """Beaux (0.13.0, the multilingual PP-OCRv6 medium model, kraken_21788410, reading Hebrew): the
+    run stopped with "Tesseract has no reading data for Arabic, …, Syriac (Kraken): PP-OCRv6 …". The
+    model reads ten scripts but is asked only for the ticked languages' (Hebrew); a word the detector
+    took for Arabic found the model "covering" Arabic and was handed to Tesseract to read again,
+    with the model's code as Tesseract's language."""
+    model = tmp_path / "multi.safetensors"
+    model.write_bytes(b"x")
+    kraken.register("kraken_21788410", {"title": "PP-OCRv6 (medium) multilingual", "file": str(model),
+                                        "scripts": ["Arab", "Grek", "Hebr", "Syrc", "Latn"]})
+    from ectype.ocr import kraken_scripts
+    from ectype.models import resolve_all
+
+    resolved = resolve_all(["eng", "heb", "kraken_21788410"])
+    defer = frozenset(kraken_scripts(resolved))
+    assert defer == {"Hebrew"}, "the model reads only the ticked language's script"
+    page = OcrPage("tesseract", "eng+heb+kraken_21788410", [1000, 300], 300.0,
+                   [Line([0, 100, 600, 140], [0, 0], 30.0, None, None, [_word("the", 0, 96), _word("Jlas", 100, 20)])])
+    asked = []
+
+    def reread(crop, lang):
+        asked.append(lang)
+        assert not kraken.is_model(lang), "Tesseract was given a Kraken model as its language"
+        return []
+
+    unread = scripts.check_words(np.full((300, 1000), 255, np.uint8), page, ["eng", "heb", "kraken_21788410"],
+                                 reread, detect_fn=lambda crop: ("Arabic", 6.0), defer=defer)
+    assert asked == [] and not unread, "a script only the model covers, not asked of it: left as read, not counted"
+    assert page.lines[0].words[1].text == "Jlas"

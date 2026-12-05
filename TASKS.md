@@ -202,6 +202,9 @@ printed books; no platform other than Windows.
 Newest first. The manager moves a task here when its pull request is merged, as one line,
 and deletes the task's full text above. Older history: `CLAUDE.md`, "What each version brought".
 
+- 2026-12-05 · (Claude, for 0.13.1) · A run with a many-script Kraken model no longer stops with
+  "Tesseract has no reading data for … (Kraken)": a word taken for a script the model isn't asked
+  for is left as read.
 - 2026-11-28 · (Claude, for 0.13.0) · `ectype batch`: every PDF in folders (a library, Zotero's
   storage), its result beside each; `--skip-existing` passes over PDFs with text on more than half
   their pages; `--list` shows what would be done first; `--replace` puts each new PDF in the old one's
