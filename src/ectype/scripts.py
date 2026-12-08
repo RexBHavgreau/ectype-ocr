@@ -146,10 +146,13 @@ def check_words(gray: np.ndarray, page, langs: list[str], reread, detect_fn=None
             return unread
         env, flags = tesseract_env(), subprocess_flags()
         detect_fn = lambda crop: detect(cmd, env, crop, flags)  # noqa: E731
-    covered: dict[str, str] = {}
+    covered: dict[str, str] = {}  # script -> a chosen language that reads it
+    readable: dict[str, str] = {}  # script -> a chosen Tesseract language that reads it (one to read a word again with)
     for lang in langs:
         for script in scripts_read(lang):
             covered.setdefault(script, lang)
+            if not lang.startswith("kraken_"):
+                readable.setdefault(script, lang)
     h, w = gray.shape
     # With a Kraken model chosen for a script, Tesseract (without that script's language) can
     # read its words as confident figures ("13723" for וּבָרְכוּ): check what isn't a plain word too.
@@ -186,7 +189,13 @@ def check_words(gray: np.ndarray, page, langs: list[str], reread, detect_fn=None
             continue  # already read in a script of the chosen languages
         if LATIN_WORD.match(word.text) and conf < 5:
             continue  # looks like a word of the main text ("(mil'el)"): only on a clear detection
-        words = reread(np.pad(crop, 20, constant_values=255), covered[script])
+        if script not in readable:
+            # Only a Kraken model reads it, and the model isn't asked for this script (a model of
+            # many scripts reads the ticked languages' only, ocr.kraken_scripts): left as read.
+            # Tesseract can't read with a Kraken model (Beaux, 0.13.0: "Tesseract has no reading
+            # data for Arabic, …, Syriac (Kraken)" stopped the run).
+            continue
+        words = reread(np.pad(crop, 20, constant_values=255), readable[script])
         text = "".join(wd.text for wd in words)
         if not words or not in_script(text, script):
             continue

@@ -21,6 +21,11 @@ Point = tuple[float, float]
 
 def trace_bitmap(ink: np.ndarray, speckle: int = 8) -> list[tuple[Point, list]]:
     """Contours of a binary image (True = ink) in its pixel coordinates (y down)."""
+    if not hasattr(vtracer, "convert_raw_image_to_svg"):
+        # vtracer 1.0 (2026-11-30) has another interface and writes its SVG in another form (absolute
+        # points, relative commands, no translate), which _parse_path doesn't read: Ectype needs 0.6.
+        raise RuntimeError(f"Ectype needs vtracer 0.6 to trace letters (this is {getattr(vtracer, '__version__', '1.0 or later')}): "
+                           'pip install "vtracer>=0.6,<1"')
     rgb = Image.fromarray(np.where(ink, 0, 255).astype(np.uint8)).convert("RGB")
     buf = io.BytesIO()
     rgb.save(buf, format="PNG")
